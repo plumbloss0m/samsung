@@ -279,6 +279,19 @@
       flex-shrink: 0; padding: 9px 12px; border-radius: 10px;
       background: var(--orange); color: #1d1406; font-weight: 800; font-size: 12.5px;
     }
+    /* 오른쪽 메뉴 배치: 상태바가 화면 오른쪽 위를 가리는 폰용. 내용은 왼쪽으로, 메뉴는 상태바 아래 오른쪽 세로줄로 */
+    html.rail-mode { --rail-w: 76px; --rail-top: 180px; }
+    html.rail-mode body { padding-bottom: env(safe-area-inset-bottom); }
+    html.rail-mode .container { margin: 0 var(--rail-w) 0 auto; }
+    html.rail-mode .bottom-nav {
+      left: auto; right: 6px; bottom: auto; top: var(--rail-top);
+      width: calc(var(--rail-w) - 12px);
+      grid-template-columns: 1fr; row-gap: 4px;
+      padding: 8px 0; border: 1px solid var(--border); border-radius: 16px;
+    }
+    html.rail-mode .nav-btn { padding: 8px 0; }
+    html.rail-mode .toast { left: calc((100% - var(--rail-w)) / 2); bottom: calc(24px + env(safe-area-inset-bottom)); }
+    html.rail-mode .modal-backdrop { padding-right: var(--rail-w); }
     .hidden { display: none !important; }
     .divider { height: 1px; background: var(--border); margin: 12px 0; }
     .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -419,6 +432,23 @@
         ]
       };
     }
+
+    // 화면 배치는 기기마다 따로 저장 (백업 파일에는 안 들어감)
+    const LAYOUT_KEY = 'samsung_villat_layout'; // 'auto' | 'bottom' | 'rail'
+    function getLayoutPref() { try { return localStorage.getItem(LAYOUT_KEY) || 'auto'; } catch { return 'auto'; } }
+    function autoRail() {
+      // 아이폰 중 화면이 넓은(펼친) 상태일 때만 자동으로 오른쪽 메뉴
+      const ratio = window.innerWidth / window.innerHeight;
+      return /iPhone/.test(navigator.userAgent) && ratio >= 0.6 && ratio <= 0.95;
+    }
+    function applyLayout() {
+      const pref = getLayoutPref();
+      const rail = pref === 'rail' || (pref === 'auto' && autoRail());
+      document.documentElement.classList.toggle('rail-mode', rail);
+      return rail;
+    }
+    applyLayout();
+    window.addEventListener('resize', applyLayout);
 
     let state = createDefaultState();
     const now = new Date();
@@ -1054,6 +1084,14 @@
           <button class="btn-outline" id="addCatBtn" style="margin-top:6px;">+ 항목 추가</button>
         </div>
         <div class="card">
+          <div class="card-title"><span>📱 화면 배치</span><span class="sub-note">이 기기에만 적용</span></div>
+          <select class="select" id="sLayout">
+            <option value="auto" ${getLayoutPref() === 'auto' ? 'selected' : ''}>자동 (지금: ${document.documentElement.classList.contains('rail-mode') ? '오른쪽 메뉴' : '아래 메뉴'})</option>
+            <option value="bottom" ${getLayoutPref() === 'bottom' ? 'selected' : ''}>아래 메뉴</option>
+            <option value="rail" ${getLayoutPref() === 'rail' ? 'selected' : ''}>오른쪽 메뉴 (오른쪽 위가 가려지는 폰)</option>
+          </select>
+        </div>
+        <div class="card">
           <div class="card-title"><span>💾 데이터 백업 · 복원</span></div>
           <p class="sub-note" style="margin-bottom:12px;">기록과 영수증 사진은 이 기기에만 저장돼요. 기기를 바꾸거나 잃어버리면 백업 파일로만 복구할 수 있어요. ${BACKUP_REMIND_DAYS}일 넘게 백업을 안 하면 요약 화면에 알림이 떠요.${state.lastBackupAt ? `<br/><strong style="color:var(--mint);">최근 백업: ${state.lastBackupAt}</strong>` : ''}</p>
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
@@ -1106,6 +1144,10 @@
       document.getElementById('addCatBtn').onclick = async () => { state.expenseCategories.push({ id: uid(), name: '새 항목', type: 'variable', defaultAmt: '' }); await persist(); render(); };
 
       document.getElementById('exportBtn').onclick = exportBackup;
+      document.getElementById('sLayout').onchange = e => {
+        try { localStorage.setItem(LAYOUT_KEY, e.target.value); } catch {}
+        applyLayout(); render(); showToast('화면 배치가 바뀌었습니다');
+      };
 
       document.getElementById('importInput').onchange = async e => {
         const file = e.target.files[0]; if (!file) return;
