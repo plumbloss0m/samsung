@@ -254,6 +254,31 @@
       font-size: 13px; font-weight: 700; z-index: 300;
       box-shadow: 0 8px 24px rgba(0,0,0,0.45); white-space: nowrap;
     }
+    .pay-note {
+      height: 34px; border-radius: 10px; display: flex; align-items: center; justify-content: center;
+      font-size: 11px; font-weight: 700; color: #5e6762; border: 1px dashed var(--border);
+    }
+    .pay-note.done { color: var(--mint); border-color: rgba(98, 197, 152, 0.4); }
+    .set-unit-row4 {
+      display: grid; grid-template-columns: 1fr 72px 100px 28px;
+      gap: 6px; align-items: center;
+    }
+    .set-head { font-size: 11px; color: var(--muted); font-weight: 600; margin-bottom: 6px; padding: 0 2px; }
+    .unit-set { margin-bottom: 8px; }
+    .yearly-row {
+      display: flex; align-items: center; gap: 8px; margin-top: 6px; padding: 7px 10px;
+      background: var(--orange-dim); border-radius: 10px; font-size: 12.5px; color: var(--orange); font-weight: 600;
+    }
+    .yearly-row .select { width: auto; padding: 6px 8px; font-size: 13px; }
+    .backup-banner {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      background: var(--orange-dim); border: 1px solid var(--orange); color: var(--orange);
+      border-radius: var(--radius); padding: 12px 13px; margin-bottom: 12px; font-size: 13px;
+    }
+    .btn-backup {
+      flex-shrink: 0; padding: 9px 12px; border-radius: 10px;
+      background: var(--orange); color: #1d1406; font-weight: 800; font-size: 12.5px;
+    }
     .hidden { display: none !important; }
     .divider { height: 1px; background: var(--border); margin: 12px 0; }
     .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -351,6 +376,7 @@
       return {
         villaName: '삼성빌라트',
         lastBackupAt: null,
+        schemaVersion: 2,
         yearSettings: {
           2026: { carryOver: 0, useCarryOver: true, startMonth: 9 }
         },
@@ -366,8 +392,8 @@
           { id: 'u602', name: '602호', fee: 30000 }
         ],
         repeaters: [
-          { id: 'r1', name: '옥상 중계기 1', carrier: 'SKT', fee: 0, expiry: '' },
-          { id: 'r2', name: '옥상 중계기 2', carrier: 'KT', fee: 0, expiry: '' }
+          { id: 'r1', name: '옥상 중계기 1', carrier: 'SKT', fee: 0, expiry: '', cycle: 'yearly', dueMonth: 0 },
+          { id: 'r2', name: '옥상 중계기 2', carrier: 'KT', fee: 0, expiry: '', cycle: 'yearly', dueMonth: 0 }
         ],
         expenseCategories: [
           { id: 'c1', name: '엘리베이터 관리', type: 'fixed', defaultAmt: '' },
@@ -416,10 +442,36 @@
     const qMonths = q => [(q - 1) * 3 + 1, (q - 1) * 3 + 2, (q - 1) * 3 + 3];
     const mKey = (y, m) => `${y}-${String(m).padStart(2, '0')}`;
     const uid = () => 'id_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const isYearly = it => !!it && it.cycle === 'yearly';
+    const dueMonthOf = it => { const m = Number(it.dueMonth); return m >= 1 && m <= 12 ? m : 0; }; // 0 = 입금월 모름
+    const yearlyPaidMonth = (it, y) => { for (let m = 1; m <= 12; m++) if (isPaidIn(it.id, y, m)) return m; return 0; };
+    const isPaidIn = (id, y, m) => { const r = (state.payments[mKey(y, m)] || {})[id]; return !!(r && r.paid); };
+    const monthSelect = (cls, i, val, label = m => `${m}월`, unknownLabel = '모름') =>
+      `<select class="select ${cls}" data-i="${i}"><option value="0" ${!val ? 'selected' : ''}>${unknownLabel}</option>${Array.from({ length: 12 }, (_, k) => k + 1).map(m => `<option value="${m}" ${m === val ? 'selected' : ''}>${label(m)}</option>`).join('')}</select>`;
 
+    // 월납 <-> 연납 전환 시 금액도 같이 환산 (월 x12 / 연 ÷12)
+    function convertCycle(it, cycle) {
+      if ((it.cycle || 'monthly') === cycle) return;
+      if (cycle === 'yearly') { it.fee = Number(it.fee || 0) * 12; it.dueMonth = Number(it.dueMonth) || 0; }
+      else it.fee = Math.round(Number(it.fee || 0) / 12);
+      it.cycle = cycle;
+    }
+
+    // 저장된 설정이 없는 연도: 앞선 장부 연도가 있으면 1월 시작 + 전년도 말 잔액 자동 이월,
+    // 없으면 장부 시작 전 연도(미납·잔액 계산 안 함). 둘러보기만 해서는 저장되지 않음.
     function getYearSetting(y) {
+      if (state.yearSettings[y]) return state.yearSettings[y];
+      const hasEarlier = Object.keys(state.yearSettings).some(k => Number(k) < y);
+      return hasEarlier
+        ? { carryOver: 0, useCarryOver: true, autoCarry: true, startMonth: 1 }
+        : { carryOver: 0, useCarryOver: false, startMonth: 1, preLedger: true };
+    }
+
+    function ensureYearSetting(y) {
       if (!state.yearSettings[y]) {
-        state.yearSettings[y] = { carryOver: 0, useCarryOver: true, startMonth: 9 };
+        const s = getYearSetting(y);
+        delete s.preLedger;
+        state.yearSettings[y] = s;
       }
       return state.yearSettings[y];
     }
@@ -434,9 +486,32 @@
 
     async function persist() { await saveStateToDB(state); }
 
+    // 예전 버전 데이터 보정: 금액 미입력 중계기는 연납으로, 다른 연도를 둘러보기만 해서 생긴 빈 연도 설정은 정리
+    function migrateState() {
+      (state.repeaters || []).forEach(r => {
+        if (!r.cycle && !Number(r.fee)) { r.cycle = 'yearly'; r.dueMonth = 0; }
+        else if ((state.schemaVersion || 1) < 2 && r.cycle === 'yearly' && Number(r.dueMonth) === 1 && !Number(r.fee)) r.dueMonth = 0;
+      });
+      state.schemaVersion = 2;
+      const ys = state.yearSettings || (state.yearSettings = {});
+      const yearHasData = y =>
+        Object.entries(state.payments || {}).some(([k, m]) => k.startsWith(`${y}-`) && Object.keys(m || {}).length > 0)
+        || (state.expenses || []).some(e => (e.date || '').startsWith(`${y}-`));
+      const years = Object.keys(ys);
+      if (!years.some(yearHasData)) return;
+      years.forEach(k => {
+        const s = ys[k];
+        const untouched = s && s.autoCarry === undefined && Number(s.carryOver || 0) === 0
+          && s.useCarryOver === true && Number(s.startMonth) === 9;
+        if (untouched && !yearHasData(k)) delete ys[k];
+      });
+    }
+
     function isMonthDue(year, month) {
       const ys = getYearSetting(year);
+      if (ys.preLedger) return false;
       if (month < Number(ys.startMonth || 1)) return false;
+      const now = new Date();
       const curY = now.getFullYear();
       const curM = now.getMonth() + 1;
       if (year > curY) return false;
@@ -475,7 +550,10 @@
 
     function calcStartCarryOver(year, q) {
       const ys = getYearSetting(year);
-      let balance = ys.useCarryOver ? Number(ys.carryOver || 0) : 0;
+      if (ys.preLedger) return 0;
+      let balance = ys.autoCarry
+        ? calcStartCarryOver(year - 1, 5)
+        : (ys.useCarryOver ? Number(ys.carryOver || 0) : 0);
       const startQ = Math.floor((Number(ys.startMonth || 1) - 1) / 3) + 1;
       for (let qq = startQ; qq < q; qq++) {
         balance += calcQuarterIncome(year, qq) - calcQuarterExpenses(year, qq).total;
@@ -483,16 +561,66 @@
       return balance;
     }
 
-    function getUnpaidByMonth(year, q) {
-      const months = qMonths(q);
-      const result = [];
-      for (const m of months) {
-        if (!isMonthDue(year, m)) continue;
-        const map = state.payments[mKey(year, m)] || {};
-        const unpaid = state.units.filter(u => !(map[u.id] && map[u.id].paid)).map(u => u.name);
-        if (unpaid.length > 0) result.push({ month: m, units: unpaid });
+    // 장부 시작부터 (toYear년 toMonth월)까지, 받을 시기가 지났는데 못 받은 것 전부
+    // 세대는 전부, 중계기는 금액이 입력된 것만
+    function collectUnpaid(toYear, toMonth) {
+      const years = Object.keys(state.yearSettings).map(Number);
+      const fromYear = years.length ? Math.min(...years) : toYear;
+      const items = [
+        ...state.units.map(it => ({ it, kind: 'unit' })),
+        ...state.repeaters.filter(r => Number(r.fee) > 0).map(it => ({ it, kind: 'rep' }))
+      ];
+      const out = [];
+      for (let y = fromYear; y <= toYear; y++) {
+        const lastM = y === toYear ? toMonth : 12;
+        for (const { it, kind } of items) {
+          const base = { id: it.id, name: it.name, kind, yearly: isYearly(it), year: y, amount: Number(it.fee || 0) };
+          if (isYearly(it)) {
+            const dm = dueMonthOf(it);
+            if (!dm || dm > lastM || !isMonthDue(y, dm) || yearlyPaidMonth(it, y)) continue;
+            out.push({ ...base, month: dm });
+            continue;
+          }
+          for (let m = 1; m <= lastM; m++) {
+            if (!isMonthDue(y, m) || isPaidIn(it.id, y, m)) continue;
+            out.push({ ...base, month: m });
+          }
+        }
       }
-      return result;
+      return out;
+    }
+
+    const BACKUP_REMIND_DAYS = 14;
+    function daysSinceBackup() {
+      const ts = state.lastBackupTs || (state.lastBackupAt ? Date.parse(state.lastBackupAt.replace(' ', 'T')) : NaN);
+      if (!ts || isNaN(ts)) return null;
+      return Math.max(0, Math.floor((Date.now() - ts) / 86400000));
+    }
+
+    // 아이폰 등 파일 공유가 되는 기기는 공유창(파일에 저장·카톡 등), 아니면 다운로드
+    async function exportBackup() {
+      const d = new Date(), p2 = n => String(n).padStart(2, '0');
+      const stamp = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}`;
+      const prevAt = state.lastBackupAt, prevTs = state.lastBackupTs;
+      state.lastBackupAt = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+      state.lastBackupTs = d.getTime();
+      const fileName = `${state.villaName}_관리비_백업_${stamp}.json`;
+      const file = new File([JSON.stringify(state, null, 2)], fileName, { type: 'application/json' });
+      try {
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: fileName });
+        } else {
+          const url = URL.createObjectURL(file), a = document.createElement('a');
+          a.href = url; a.download = fileName;
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 2000);
+        }
+      } catch (err) {
+        state.lastBackupAt = prevAt; state.lastBackupTs = prevTs;
+        showToast(err && err.name === 'AbortError' ? '백업이 취소되었습니다' : '백업 파일을 만들지 못했어요');
+        return;
+      }
+      await persist(); render(); showToast('백업 파일이 저장되었습니다');
     }
 
     function compressImage(file) {
@@ -537,7 +665,45 @@
       const inc = calcQuarterIncome(ui.year, ui.quarter);
       const exp = calcQuarterExpenses(ui.year, ui.quarter);
       const endBal = carry + inc - exp.total;
-      const unpaidList = getUnpaidByMonth(ui.year, ui.quarter);
+
+      // 미납: 이번 분기 것 + 이전 분기부터 밀린 것
+      const qm = qMonths(ui.quarter);
+      const allUnpaid = collectUnpaid(ui.year, qm[2]);
+      const isThisQ = x => x.year === ui.year && qm.includes(x.month);
+      const thisQ = allUnpaid.filter(isThisQ);
+      const prior = allUnpaid.filter(x => !isThisQ(x));
+      const monthlyByMonth = qm
+        .map(m => ({ month: m, units: thisQ.filter(x => x.kind === 'unit' && !x.yearly && x.month === m).map(x => x.name) }))
+        .filter(r => r.units.length);
+      const yearlyThisQ = thisQ.filter(x => x.kind === 'unit' && x.yearly);
+      const repThisQ = thisQ.filter(x => x.kind === 'rep');
+      const ymLabel = x => (x.year === ui.year ? `${x.month}월` : `${String(x.year).slice(2)}년 ${x.month}월`) + (x.yearly ? '(연납)' : '');
+      const groupPrior = kind => {
+        const map = new Map();
+        prior.filter(x => x.kind === kind).forEach(x => {
+          if (!map.has(x.id)) map.set(x.id, { name: x.name, labels: [], amount: 0 });
+          const g = map.get(x.id); g.labels.push(ymLabel(x)); g.amount += x.amount;
+        });
+        return [...map.values()];
+      };
+      const priorUnits = groupPrior('unit'), priorReps = groupPrior('rep');
+      const unpaidTotal = allUnpaid.reduce((s, x) => s + x.amount, 0);
+
+      const unpaidParts = [
+        ...monthlyByMonth.map(u => `${u.month}월 ${u.units.join(', ')}`),
+        ...(yearlyThisQ.length ? [`연납 ${yearlyThisQ.map(x => `${x.name}(${x.month}월분)`).join(', ')}`] : [])
+      ];
+      const unpaidNotice = [
+        unpaidParts.length
+          ? `※ 미납: ` + unpaidParts.join(' / ')
+          : (priorUnits.length ? `※ 이번 분기 미납 없음` : `※ 미납 세대 없음 (전 세대 납부 완료)`),
+        ...(priorUnits.length ? [`※ 이전 미납: ` + priorUnits.map(g => `${g.name}(${g.labels.join('·')})`).join(', ')] : [])
+      ];
+
+      const unpaidRow = (label, text, color = 'var(--red)') =>
+        `<div style="display:flex; gap:10px; margin-bottom:6px; font-size:13px;"><span style="color:var(--muted); min-width:34px;">${label}</span><span style="color:${color}; font-weight:700;">${text}</span></div>`;
+      const priorRow = (g, isRep = false) =>
+        `<div style="display:flex; justify-content:space-between; gap:10px; margin-bottom:6px; font-size:13px;"><span><span style="font-weight:700; color:${isRep ? 'var(--orange)' : 'var(--red)'};">${isRep ? '📡 ' : ''}${g.name}</span> <span style="color:var(--muted);">${g.labels.join(', ')}</span></span><span style="font-weight:700; white-space:nowrap;">${fmt(g.amount)}원</span></div>`;
 
       const groupByCat = arr => {
         const m = {};
@@ -559,14 +725,23 @@
         ``,
         `■ 이월금 ${fmt(carry)}원 → 분기말 잔액 ${fmt(endBal)}원`,
         ``,
-        unpaidList.length
-          ? `※ 미납: ` + unpaidList.map(u => `${u.month}월 ${u.units.join(', ')}`).join(' / ')
-          : `※ 미납 세대 없음 (전 세대 납부 완료)`,
+        ...unpaidNotice,
         ``,
         `문의는 관리인에게 해주세요.`
       ].join('\n');
 
+      const age = daysSinceBackup();
+      const backupBanner = (age === null || age >= BACKUP_REMIND_DAYS) ? `
+        <div class="backup-banner">
+          <div>
+            <div style="font-weight:800; margin-bottom:2px;">💾 ${age === null ? '아직 백업한 적이 없어요' : `마지막 백업 ${age}일 전`}</div>
+            <div style="font-size:12px; color:#e9c58f; line-height:1.45;">기록이 이 기기에만 있어서, 폰을 잃어버리면 복구할 수 없어요.</div>
+          </div>
+          <button class="btn-backup" id="bannerBackupBtn">지금 백업</button>
+        </div>` : '';
+
       root.innerHTML = `
+        ${backupBanner}
         <div class="stat-grid">
           <div class="stat-box"><div class="stat-label">이월금(승계금)</div><div class="stat-val">${fmt(carry)}원</div></div>
           <div class="stat-box"><div class="stat-label">분기말 잔액</div><div class="stat-val mint">${fmt(endBal)}원</div></div>
@@ -581,10 +756,12 @@
           ${varGroups.length ? varGroups.map(([k, v]) => `<div class="sum-line"><span>${k}</span><span>${fmt(v)}원</span></div>`).join('') : `<div class="sub-note">내역 없음</div>`}
         </div>
         <div class="card">
-          <div class="card-title"><span>미납 세대</span></div>
-          ${unpaidList.length
-            ? unpaidList.map(u => `<div style="display:flex; gap:10px; margin-bottom:6px; font-size:13px;"><span style="color:var(--muted); min-width:34px;">${u.month}월</span><span style="color:var(--red); font-weight:700;">${u.units.join(', ')}</span></div>`).join('')
-            : `<div class="sub-note" style="color:var(--mint);">해당 분기 미납 세대가 없습니다.</div>`}
+          <div class="card-title"><span>미납 현황</span>${unpaidTotal ? `<span class="badge badge-red">총 ${fmt(unpaidTotal)}원</span>` : ''}</div>
+          ${monthlyByMonth.map(u => unpaidRow(`${u.month}월`, u.units.join(', '))).join('')}
+          ${yearlyThisQ.length ? unpaidRow('연납', yearlyThisQ.map(x => `${x.name}(${x.month}월분)`).join(', ')) : ''}
+          ${repThisQ.length ? unpaidRow('📡', repThisQ.map(x => `${x.name}(${x.month}월${x.yearly ? ' 연납' : ''})`).join(', '), 'var(--orange)') : ''}
+          ${!thisQ.length ? `<div class="sub-note" style="color:var(--mint);">이번 분기 미납이 없습니다.</div>` : ''}
+          ${prior.length ? `<div class="divider"></div><div style="font-size:12.5px; font-weight:700; margin-bottom:8px;">이전 분기부터 밀린 미납</div>${priorUnits.map(g => priorRow(g)).join('')}${priorReps.map(g => priorRow(g, true)).join('')}` : ''}
         </div>
         <div class="card">
           <div class="card-title"><span>입주민 공지 문구</span></div>
@@ -601,6 +778,8 @@
           ta.select(); document.execCommand('copy'); ta.remove(); showToast('공지 문구가 복사되었습니다');
         }
       };
+      const bb = document.getElementById('bannerBackupBtn');
+      if (bb) bb.onclick = exportBackup;
     }
 
     function renderIncome(root) {
@@ -608,15 +787,24 @@
       const qActual = calcQuarterIncome(ui.year, ui.quarter);
 
       const renderRows = (items, isRepeater = false) => items.map(item => {
+        const yearly = isYearly(item), dm = dueMonthOf(item);
+        const paidM = yearly ? yearlyPaidMonth(item, ui.year) : 0;
+        const unknownDue = yearly && !dm && !paidM;
         const cells = months.map(m => {
+          if (yearly && !unknownDue && m !== (paidM || dm)) {
+            return `<td><div class="pay-note ${paidM ? 'done' : ''}">${paidM ? '연납 ✓' : '연납'}</div></td>`;
+          }
           const rec = (state.payments[mKey(ui.year, m)] || {})[item.id];
           const paid = !!(rec && rec.paid);
-          const due = isMonthDue(ui.year, m);
+          const due = isMonthDue(ui.year, m) && !unknownDue;
           const cls = paid ? 'paid' : (due ? 'overdue' : '');
-          const label = paid ? fmtMan(rec.amount) : '미납';
+          const label = paid ? fmtMan(rec.amount) : (unknownDue ? '미입금' : '미납');
           return `<td><button class="pay-btn ${cls}" data-id="${item.id}" data-m="${m}" data-fee="${item.fee}">${label}</button></td>`;
         }).join('');
-        const sub = isRepeater ? `${item.carrier || '통신사'} · ${fmtMan(item.fee)}${item.expiry ? ' · ~' + item.expiry : ''}` : fmtMan(item.fee);
+        const feeTxt = yearly
+          ? `연 ${Number(item.fee) ? fmtMan(item.fee) : '금액 미정'} · ${dm ? dm + '월' : '입금월 모름'}`
+          : fmtMan(item.fee);
+        const sub = isRepeater ? `${item.carrier || '통신사'} · ${feeTxt}${item.expiry ? ' · ~' + item.expiry : ''}` : feeTxt;
         return `<tr><td class="unit-cell"><div class="unit-name">${item.name}</div><div class="unit-fee">${sub}</div></td>${cells}</tr>`;
       }).join('');
 
@@ -636,6 +824,7 @@
           </table>
           <div class="sub-note" style="margin-top:12px;">
             회색 '미납'은 아직 받을 시기가 아닌 달, 빨간 '미납'은 장부 시작월 이후 못 받은 달입니다.<br/>
+            점선 '연납' 칸은 1년에 한 번 내는 곳이에요. 납부월 칸에서 체크하고, 입금월을 모르면 돈이 들어온 달 칸을 누르세요.<br/>
             <strong style="color:var(--text);">${ui.quarter}분기 실제 입금(받은 날 기준) ${fmt(qActual)}원</strong>
           </div>
         </div>
@@ -658,7 +847,13 @@
       if (!state.payments[key]) state.payments[key] = {};
       const existing = state.payments[key][itemId];
       if (existing && existing.paid) { delete state.payments[key][itemId]; await persist(); render(); return; }
+      if (!(Number(fee) > 0)) {
+        const v = prompt('입금 금액(원)을 입력하세요', '');
+        if (v === null) return;
+        fee = Number(String(v).replace(/[^0-9]/g, '')) || 0;
+      }
 
+      const now = new Date();
       const curY = now.getFullYear(), curQ = Math.floor(now.getMonth() / 3) + 1, targetQ = Math.floor((month - 1) / 3) + 1;
       if (ui.year < curY || (ui.year === curY && targetQ < curQ)) {
         openModal(`
@@ -763,6 +958,7 @@
     }
 
     function openExpenseForm(existing) {
+      const now = new Date();
       const todayStr = `${ui.year}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       let photos = existing ? [...(existing.photos || [])] : [];
       const cats = state.expenseCategories;
@@ -819,22 +1015,37 @@
 
     function renderSettings(root) {
       const ys = getYearSetting(ui.year);
+      const hasEarlier = Object.keys(state.yearSettings).some(k => Number(k) < ui.year);
+      const carryHtml = hasEarlier
+        ? `<label class="check-row"><input type="checkbox" id="sAutoCarry" ${ys.autoCarry ? 'checked' : ''} /><span style="font-size:13px; font-weight:600;">전년도 말 잔액 자동 이월 · <span style="color:var(--mint);">${fmt(calcStartCarryOver(ui.year - 1, 5))}원</span></span></label>
+           ${ys.autoCarry ? '' : `<div class="field"><label>이월금 직접 입력 (원)</label><input class="input" type="number" inputmode="numeric" id="sCarry" value="${ys.carryOver}" /></div>`}`
+        : `${ys.preLedger ? `<p class="sub-note" style="margin-bottom:11px;">${ui.year}년은 장부 시작 전이라 미납·잔액을 계산하지 않아요. 아래 값을 바꾸면 이 해부터 장부가 시작돼요.</p>` : ''}
+           <div class="field"><label>승계받은 금액 / 연초 이월금 (원)</label><input class="input" type="number" inputmode="numeric" id="sCarry" value="${ys.carryOver}" /></div>
+           <label class="check-row"><input type="checkbox" id="sUseCarry" ${ys.useCarryOver ? 'checked' : ''} /><span style="font-size:13px; font-weight:600;">승계받은 금액부터 장부 시작</span></label>`;
       root.innerHTML = `
         <div class="card">
           <div class="card-title"><span>${ui.year}년 기본 설정</span></div>
           <div class="field"><label>빌라 이름</label><input class="input" id="sVillaName" value="${state.villaName.replace(/"/g, '&quot;')}" /></div>
-          <div class="field"><label>승계받은 금액 / 연초 이월금 (원)</label><input class="input" type="number" inputmode="numeric" id="sCarry" value="${ys.carryOver}" /></div>
-          <label class="check-row"><input type="checkbox" id="sUseCarry" ${ys.useCarryOver ? 'checked' : ''} /><span style="font-size:13px; font-weight:600;">승계받은 금액부터 장부 시작</span></label>
+          ${carryHtml}
           <div class="field"><label>장부 시작월 (이 달부터 미납 계산)</label><input class="input" type="number" min="1" max="12" id="sStartMonth" value="${ys.startMonth}" /></div>
         </div>
         <div class="card">
-          <div class="card-title"><span>세대별 월 관리비</span></div>
-          <div>${state.units.map((u, i) => `<div class="set-unit-row"><input class="input u-name" data-i="${i}" value="${u.name}" /><input class="input u-fee" type="number" inputmode="numeric" data-i="${i}" value="${u.fee}" /><button class="icon-del u-del" data-i="${i}">×</button></div>`).join('')}</div>
+          <div class="card-title"><span>세대별 관리비</span></div>
+          <div class="set-unit-row4 set-head"><span>세대</span><span>납부</span><span>금액 (원)</span><span></span></div>
+          <div>${state.units.map((u, i) => `<div class="unit-set">
+            <div class="set-unit-row4">
+              <input class="input u-name" data-i="${i}" value="${u.name}" />
+              <select class="select u-cycle" data-i="${i}" style="padding:10px 6px; font-size:13px;"><option value="monthly" ${!isYearly(u) ? 'selected' : ''}>월납</option><option value="yearly" ${isYearly(u) ? 'selected' : ''}>연납</option></select>
+              <input class="input u-fee" type="number" inputmode="numeric" data-i="${i}" value="${u.fee}" style="padding:10px 8px;" />
+              <button class="icon-del u-del" data-i="${i}">×</button>
+            </div>
+            ${isYearly(u) ? `<div class="yearly-row"><span>매년</span>${monthSelect('u-due', i, dueMonthOf(u))}<span>에 1년치 납부</span></div>` : ''}
+          </div>`).join('')}</div>
           <button class="btn-outline" id="addUnitBtn" style="margin-top:6px;">+ 세대 추가</button>
         </div>
         <div class="card">
           <div class="card-title"><span>📡 옥상 중계기 설정</span></div>
-          <div>${state.repeaters.map((r, i) => `<div style="background:#141816; border:1px solid var(--border); border-radius:10px; padding:10px; margin-bottom:8px;"><div class="set-unit-row" style="margin-bottom:6px;"><input class="input r-name" data-i="${i}" placeholder="이름" value="${r.name}" /><input class="input r-fee" type="number" inputmode="numeric" data-i="${i}" placeholder="월 금액" value="${r.fee}" /><button class="icon-del r-del" data-i="${i}">×</button></div><div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;"><input class="input r-carrier" data-i="${i}" placeholder="통신사 (SKT/KT/LG)" value="${r.carrier || ''}" /><input class="input r-exp" data-i="${i}" placeholder="만료일 (예: 2028-05)" value="${r.expiry || ''}" /></div></div>`).join('')}</div>
+          <div>${state.repeaters.map((r, i) => `<div style="background:#141816; border:1px solid var(--border); border-radius:10px; padding:10px; margin-bottom:8px;"><div class="set-unit-row" style="margin-bottom:6px;"><input class="input r-name" data-i="${i}" placeholder="이름" value="${r.name}" /><input class="input r-fee" type="number" inputmode="numeric" data-i="${i}" placeholder="${isYearly(r) ? '연 금액' : '월 금액'}" value="${r.fee}" /><button class="icon-del r-del" data-i="${i}">×</button></div><div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:6px;"><input class="input r-carrier" data-i="${i}" placeholder="통신사 (SKT/KT/LG)" value="${r.carrier || ''}" /><input class="input r-exp" data-i="${i}" placeholder="만료일 (예: 2028-05)" value="${r.expiry || ''}" /></div><div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;"><select class="select r-cycle" data-i="${i}" style="font-size:13px;"><option value="monthly" ${!isYearly(r) ? 'selected' : ''}>월납 · 매달 입금</option><option value="yearly" ${isYearly(r) ? 'selected' : ''}>연납 · 1년치 입금</option></select>${isYearly(r) ? monthSelect('r-due', i, dueMonthOf(r), m => `매년 ${m}월 입금`, '입금월 모름') : '<div class="sub-note" style="align-self:center; padding-left:4px;">금액 = 한 달 치</div>'}</div></div>`).join('')}</div>
           <button class="btn-outline" id="addRepBtn">+ 중계기 추가</button>
         </div>
         <div class="card">
@@ -844,7 +1055,7 @@
         </div>
         <div class="card">
           <div class="card-title"><span>💾 데이터 백업 · 복원</span></div>
-          <p class="sub-note" style="margin-bottom:12px;">모든 기록과 영수증 사진은 현재 기기에 안전하게 저장됩니다.${state.lastBackupAt ? `<br/><strong style="color:var(--mint);">최근 백업: ${state.lastBackupAt}</strong>` : ''}</p>
+          <p class="sub-note" style="margin-bottom:12px;">기록과 영수증 사진은 이 기기에만 저장돼요. 기기를 바꾸거나 잃어버리면 백업 파일로만 복구할 수 있어요. ${BACKUP_REMIND_DAYS}일 넘게 백업을 안 하면 요약 화면에 알림이 떠요.${state.lastBackupAt ? `<br/><strong style="color:var(--mint);">최근 백업: ${state.lastBackupAt}</strong>` : ''}</p>
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
             <button class="btn-primary" id="exportBtn">백업 파일 저장</button>
             <label class="btn-outline" style="display:flex; align-items:center; justify-content:center; cursor:pointer;">백업 불러오기<input type="file" accept=".json,application/json" id="importInput" class="hidden" /></label>
@@ -853,21 +1064,40 @@
       `;
 
       document.getElementById('sVillaName').onchange = async e => { state.villaName = e.target.value.trim() || '삼성빌라트'; await persist(); render(); showToast('저장되었습니다'); };
-      document.getElementById('sCarry').onchange = async e => { ys.carryOver = Number(e.target.value || 0); await persist(); showToast('이월금이 저장되었습니다'); };
-      document.getElementById('sUseCarry').onchange = async e => { ys.useCarryOver = e.target.checked; await persist(); showToast('설정이 반영되었습니다'); };
-      document.getElementById('sStartMonth').onchange = async e => { ys.startMonth = Math.min(12, Math.max(1, Number(e.target.value || 1))); await persist(); showToast('장부 시작월이 저장되었습니다'); };
+      const onId = (id, fn) => { const el = document.getElementById(id); if (el) el.onchange = fn; };
+      const wasPreLedger = !!ys.preLedger;
+      onId('sCarry', async e => { ensureYearSetting(ui.year).carryOver = Number(e.target.value || 0); await persist(); if (wasPreLedger) render(); showToast('이월금이 저장되었습니다'); });
+      onId('sUseCarry', async e => { ensureYearSetting(ui.year).useCarryOver = e.target.checked; await persist(); if (wasPreLedger) render(); showToast('설정이 반영되었습니다'); });
+      onId('sAutoCarry', async e => {
+        const s = ensureYearSetting(ui.year);
+        s.autoCarry = e.target.checked;
+        if (!s.autoCarry) { s.useCarryOver = true; s.carryOver = calcStartCarryOver(ui.year - 1, 5); }
+        await persist(); render();
+        showToast(s.autoCarry ? '전년도 잔액을 자동으로 이월해요' : '이월금을 직접 입력할 수 있어요');
+      });
+      onId('sStartMonth', async e => { ensureYearSetting(ui.year).startMonth = Math.min(12, Math.max(1, Number(e.target.value || 1))); await persist(); if (wasPreLedger) render(); showToast('장부 시작월이 저장되었습니다'); });
 
       root.querySelectorAll('.u-name').forEach(el => el.onchange = async e => { state.units[e.target.dataset.i].name = e.target.value; await persist(); });
       root.querySelectorAll('.u-fee').forEach(el => el.onchange = async e => { state.units[e.target.dataset.i].fee = Number(e.target.value || 0); await persist(); });
       root.querySelectorAll('.u-del').forEach(el => el.onclick = async e => { state.units.splice(Number(e.target.dataset.i), 1); await persist(); render(); });
-      document.getElementById('addUnitBtn').onclick = async () => { state.units.push({ id: uid(), name: '새 세대', fee: 30000 }); await persist(); render(); };
+      root.querySelectorAll('.u-cycle').forEach(el => el.onchange = async e => {
+        const it = state.units[e.target.dataset.i]; convertCycle(it, e.target.value); await persist(); render();
+        showToast(isYearly(it) ? `연납으로 변경 · 연 ${fmt(it.fee)}원 (할인 있으면 금액 수정)` : `월납으로 변경 · 월 ${fmt(it.fee)}원`);
+      });
+      root.querySelectorAll('.u-due').forEach(el => el.onchange = async e => { state.units[e.target.dataset.i].dueMonth = Number(e.target.value); await persist(); showToast('납부월이 저장되었습니다'); });
+      document.getElementById('addUnitBtn').onclick = async () => { state.units.push({ id: uid(), name: '새 세대', fee: 30000, cycle: 'monthly' }); await persist(); render(); };
 
       root.querySelectorAll('.r-name').forEach(el => el.onchange = async e => { state.repeaters[e.target.dataset.i].name = e.target.value; await persist(); });
       root.querySelectorAll('.r-fee').forEach(el => el.onchange = async e => { state.repeaters[e.target.dataset.i].fee = Number(e.target.value || 0); await persist(); });
       root.querySelectorAll('.r-carrier').forEach(el => el.onchange = async e => { state.repeaters[e.target.dataset.i].carrier = e.target.value; await persist(); });
       root.querySelectorAll('.r-exp').forEach(el => el.onchange = async e => { state.repeaters[e.target.dataset.i].expiry = e.target.value; await persist(); });
       root.querySelectorAll('.r-del').forEach(el => el.onclick = async e => { state.repeaters.splice(Number(e.target.dataset.i), 1); await persist(); render(); });
-      document.getElementById('addRepBtn').onclick = async () => { state.repeaters.push({ id: uid(), name: `옥상 중계기 ${state.repeaters.length + 1}`, carrier: '', fee: 0, expiry: '' }); await persist(); render(); };
+      root.querySelectorAll('.r-cycle').forEach(el => el.onchange = async e => {
+        const it = state.repeaters[e.target.dataset.i]; convertCycle(it, e.target.value); await persist(); render();
+        showToast(isYearly(it) ? `연납으로 변경 · 연 ${fmt(it.fee)}원` : `월납으로 변경 · 월 ${fmt(it.fee)}원`);
+      });
+      root.querySelectorAll('.r-due').forEach(el => el.onchange = async e => { state.repeaters[e.target.dataset.i].dueMonth = Number(e.target.value); await persist(); showToast('입금월이 저장되었습니다'); });
+      document.getElementById('addRepBtn').onclick = async () => { state.repeaters.push({ id: uid(), name: `옥상 중계기 ${state.repeaters.length + 1}`, carrier: '', fee: 0, expiry: '', cycle: 'yearly', dueMonth: 0 }); await persist(); render(); };
 
       root.querySelectorAll('.c-name').forEach(el => el.onchange = async e => { state.expenseCategories[e.target.dataset.i].name = e.target.value; await persist(); });
       root.querySelectorAll('.c-type').forEach(el => el.onchange = async e => { state.expenseCategories[e.target.dataset.i].type = e.target.value; await persist(); });
@@ -875,16 +1105,7 @@
       root.querySelectorAll('.c-del').forEach(el => el.onclick = async e => { state.expenseCategories.splice(Number(e.target.dataset.i), 1); await persist(); render(); });
       document.getElementById('addCatBtn').onclick = async () => { state.expenseCategories.push({ id: uid(), name: '새 항목', type: 'variable', defaultAmt: '' }); await persist(); render(); };
 
-      document.getElementById('exportBtn').onclick = async () => {
-        const d = new Date(), stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
-        state.lastBackupAt = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-        await persist();
-        const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob), a = document.createElement('a');
-        a.href = url; a.download = `${state.villaName}_관리비_백업_${stamp}.json`;
-        document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
-        render(); showToast('백업 파일이 저장되었습니다');
-      };
+      document.getElementById('exportBtn').onclick = exportBackup;
 
       document.getElementById('importInput').onchange = async e => {
         const file = e.target.files[0]; if (!file) return;
@@ -892,7 +1113,7 @@
           const parsed = JSON.parse(await file.text());
           if (!parsed.units || !parsed.expenses) throw new Error('Invalid');
           if (!confirm('현재 데이터를 백업 파일 내용으로 덮어쓸까요?')) return;
-          state = parsed; await persist(); render(); showToast('백업 데이터가 복원되었습니다');
+          state = parsed; migrateState(); await persist(); render(); showToast('백업 데이터가 복원되었습니다');
         } catch { showToast('올바른 백업 파일(.json)이 아닙니다'); }
         e.target.value = '';
       };
@@ -918,7 +1139,8 @@
     (async function init() {
       const saved = await loadStateFromDB();
       if (saved && saved.units) state = saved;
-      else await persist();
+      migrateState();
+      await persist();
       render();
     })();
   </script>
