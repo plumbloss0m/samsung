@@ -279,21 +279,27 @@
       flex-shrink: 0; padding: 9px 12px; border-radius: 10px;
       background: var(--orange); color: #1d1406; font-weight: 800; font-size: 12.5px;
     }
-    /* 오른쪽 메뉴 배치: 상태바가 화면 오른쪽 위를 가리는 폰용. 내용은 왼쪽으로, 메뉴는 상태바 아래 오른쪽 세로줄로.
-       좁은 화면(접은 상태)에서만 적용, 펼쳐서 넓어지면 자동으로 아래 메뉴 */
-    @media (max-width: 599px) {
-      html.rail-mode { --rail-w: 76px; --rail-top: 180px; }
-      html.rail-mode body { padding-bottom: env(safe-area-inset-bottom); }
-      html.rail-mode .container { margin: 0 var(--rail-w) 0 auto; }
-      html.rail-mode .bottom-nav {
-        left: auto; right: 6px; bottom: auto; top: var(--rail-top);
-        width: calc(var(--rail-w) - 12px);
-        grid-template-columns: 1fr; row-gap: 4px;
-        padding: 8px 0; border: 1px solid var(--border); border-radius: 16px;
-      }
-      html.rail-mode .nav-btn { padding: 8px 0; }
-      html.rail-mode .toast { left: calc((100% - var(--rail-w)) / 2); bottom: calc(24px + env(safe-area-inset-bottom)); }
-      html.rail-mode .modal-backdrop { padding-right: var(--rail-w); }
+    /* 오른쪽 메뉴 배치 (듀오처럼 상태바가 오른쪽 위에 있는 폰): 메뉴는 상태바 아래 오른쪽 세로줄, 내용은 그 왼쪽 */
+    html.rail-mode { --rail-w: 76px; --rail-top: 180px; }
+    html.rail-mode body { padding-bottom: env(safe-area-inset-bottom); padding-right: var(--rail-w); }
+    html.rail-mode .bottom-nav {
+      left: auto; right: 6px; bottom: auto; top: var(--rail-top);
+      width: calc(var(--rail-w) - 12px);
+      grid-template-columns: 1fr; row-gap: 4px;
+      padding: 8px 0; border: 1px solid var(--border); border-radius: 16px;
+    }
+    html.rail-mode .nav-btn { padding: 8px 0; }
+    html.rail-mode .toast { left: calc((100% - var(--rail-w)) / 2); bottom: calc(24px + env(safe-area-inset-bottom)); }
+    html.rail-mode .modal-backdrop { padding-right: var(--rail-w); }
+    /* 가로로 넓은 화면(듀오 가로, 갤탭 가로 등): 내용 폭을 넓히고 카드를 두 단으로 */
+    @media (orientation: landscape) and (min-width: 760px) {
+      html.rail-mode { --rail-w: 84px; }
+      .container { max-width: 1100px; }
+      #appMain { column-count: 2; column-gap: 12px; }
+      #appMain > * { break-inside: avoid; }
+      #appMain > .search-row,
+      #appMain > .filter-chips,
+      #appMain > .row-between { column-span: all; }
     }
     .hidden { display: none !important; }
     .divider { height: 1px; background: var(--border); margin: 12px 0; }
@@ -439,16 +445,12 @@
     // 화면 배치는 기기마다 따로 저장 (백업 파일에는 안 들어감)
     const LAYOUT_KEY = 'samsung_villat_layout'; // 'auto' | 'bottom' | 'rail'
     function getLayoutPref() { try { return localStorage.getItem(LAYOUT_KEY) || 'auto'; } catch { return 'auto'; } }
-    const RAIL_MQ = '(max-width: 599px)';
     function autoRail() {
       // 화면 비율이 넓적한 아이폰만 자동 (키보드가 올라와도 안 바뀌게 화면 크기 기준)
       const w = Math.min(screen.width, screen.height), h = Math.max(screen.width, screen.height);
       return /iPhone/.test(navigator.userAgent) && w / h >= 0.6;
     }
-    // 실제로 오른쪽 메뉴가 보이는지 (설정 + 좁은 화면)
-    function isRailActive() {
-      return document.documentElement.classList.contains('rail-mode') && window.matchMedia(RAIL_MQ).matches;
-    }
+    function isRailActive() { return document.documentElement.classList.contains('rail-mode'); }
     function applyLayout() {
       const pref = getLayoutPref();
       const rail = pref === 'rail' || (pref === 'auto' && autoRail());
@@ -1101,10 +1103,10 @@
           <div class="card-title"><span>📱 화면 배치</span><span class="sub-note">이 기기에만 적용</span></div>
           <select class="select" id="sLayout">
             <option value="auto" ${getLayoutPref() === 'auto' ? 'selected' : ''}>자동</option>
-            <option value="bottom" ${getLayoutPref() === 'bottom' ? 'selected' : ''}>항상 아래 메뉴</option>
-            <option value="rail" ${getLayoutPref() === 'rail' ? 'selected' : ''}>접었을 때만 오른쪽 메뉴</option>
+            <option value="bottom" ${getLayoutPref() === 'bottom' ? 'selected' : ''}>아래 메뉴</option>
+            <option value="rail" ${getLayoutPref() === 'rail' ? 'selected' : ''}>오른쪽 메뉴 (상태바가 오른쪽 위에 있는 폰)</option>
           </select>
-          <div class="sub-note" style="margin-top:8px;">지금 화면: <strong style="color:var(--text);">${isRailActive() ? '오른쪽 메뉴' : '아래 메뉴'}</strong> · '접었을 때만'은 좁은 화면에서만 오른쪽 메뉴, 펼치면 아래 메뉴로 바뀌어요.</div>
+          <div class="sub-note" style="margin-top:8px;">지금 화면: <strong style="color:var(--text);">${isRailActive() ? '오른쪽 메뉴' : '아래 메뉴'}</strong> · 가로로 넓은 화면에서는 내용이 두 단으로 넓게 보여요.</div>
         </div>
         <div class="card">
           <div class="card-title"><span>💾 데이터 백업 · 복원</span></div>
