@@ -309,6 +309,15 @@
 </head>
 <body>
   <div class="container">
+  <div id="moveNotice" style="margin:calc(env(safe-area-inset-top) + 4px) 0 12px;padding:14px;border-radius:14px;background:#1f2a24;border:1px solid #3ddc97;color:#eef3ef;font-size:13px;line-height:1.6">
+    <div style="font-weight:800;font-size:15px;margin-bottom:4px">📦 빌라 앱이 새 주소로 옮겼어요</div>
+    이제 아이폰·패드가 자동으로 같은 내용을 봐요. 이 기기에만 있는 기록은 이렇게 옮겨 주세요.<br>
+    ① <b>백업 파일 저장</b>으로 이 기기 기록을 저장 ② <b>새 주소 열기</b> → 구글 로그인 → 설정 → <b>백업 불러오기</b> (다른 기기 기록이 이미 있으면 <b>합치기</b>)
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
+      <button onclick="exportBackup('auto')" style="padding:11px;border-radius:10px;background:#3ddc97;color:#0b1a12;font-weight:700">백업 파일 저장</button>
+      <a href="https://our-home-ledger-651218252676.asia-northeast3.run.app/villa/" style="padding:11px;border-radius:10px;border:1px solid #3ddc97;color:#3ddc97;font-weight:700;text-align:center;text-decoration:none">새 주소 열기</a>
+    </div>
+  </div>
     <header class="topbar">
       <div class="brand">
         <svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -643,30 +652,55 @@
       return Math.max(0, Math.floor((Date.now() - ts) / 86400000));
     }
 
-    // 아이폰 등 파일 공유가 되는 기기는 공유창(파일에 저장·카톡 등), 아니면 다운로드
-    async function exportBackup() {
+    const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const CAN_SHARE = typeof navigator.share === 'function';
+
+    function downloadFile(file) {
+      const url = URL.createObjectURL(file), a = document.createElement('a');
+      a.href = url; a.download = file.name; a.rel = 'noopener';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }
+
+    // 안드로이드(크롬·삼성인터넷)는 .json 공유를 막는 경우가 있어서 일반 텍스트 형식으로 한 번 더 시도
+    async function shareFile(file) {
+      const candidates = [file, new File([file], file.name, { type: 'text/plain' })];
+      for (const f of candidates) {
+        if (navigator.canShare && navigator.canShare({ files: [f] })) {
+          await navigator.share({ files: [f], title: f.name });
+          return true;
+        }
+      }
+      return false;
+    }
+
+    // how: 'auto' = 아이폰은 공유창(파일에 저장), 갤탭·안드로이드·PC는 다운로드 / 'share' = 공유창(카톡·드라이브 등)
+    async function exportBackup(how = 'auto') {
       const d = new Date(), p2 = n => String(n).padStart(2, '0');
       const stamp = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}`;
       const prevAt = state.lastBackupAt, prevTs = state.lastBackupTs;
+      const revert = () => { state.lastBackupAt = prevAt; state.lastBackupTs = prevTs; };
       state.lastBackupAt = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
       state.lastBackupTs = d.getTime();
       const fileName = `${state.villaName}_관리비_백업_${stamp}.json`;
       const file = new File([JSON.stringify(state, null, 2)], fileName, { type: 'application/json' });
+      let shared = false;
       try {
-        if (navigator.canShare && navigator.canShare({ files: [file] })) {
-          await navigator.share({ files: [file], title: fileName });
-        } else {
-          const url = URL.createObjectURL(file), a = document.createElement('a');
-          a.href = url; a.download = fileName;
-          document.body.appendChild(a); a.click(); a.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 2000);
+        if (how === 'share' || IS_IOS) shared = await shareFile(file);
+        if (!shared) {
+          if (how === 'share') { revert(); showToast('이 기기는 파일 공유가 안 돼요. 백업 파일 저장을 눌러 주세요'); return; }
+          downloadFile(file);
         }
       } catch (err) {
-        state.lastBackupAt = prevAt; state.lastBackupTs = prevTs;
-        showToast(err && err.name === 'AbortError' ? '백업이 취소되었습니다' : '백업 파일을 만들지 못했어요');
-        return;
+        if (err && err.name === 'AbortError') { revert(); showToast('백업이 취소되었습니다'); return; }
+        // 공유가 막히면 다운로드로 대신 저장
+        try { downloadFile(file); shared = false; }
+        catch (e2) { revert(); showToast('백업 파일을 만들지 못했어요'); return; }
       }
-      await persist(); render(); showToast('백업 파일이 저장되었습니다');
+      await persist(); render();
+      showToast(shared
+        ? (how === 'share' ? '백업 파일을 보냈어요' : '백업 파일이 저장되었습니다')
+        : (IS_IOS ? '백업 파일이 저장되었습니다' : '백업 완료 · 내 파일 → 다운로드 폴더에 있어요'));
     }
 
     function compressImage(file) {
@@ -825,7 +859,7 @@
         }
       };
       const bb = document.getElementById('bannerBackupBtn');
-      if (bb) bb.onclick = exportBackup;
+      if (bb) bb.onclick = () => exportBackup('auto');
     }
 
     function renderIncome(root) {
@@ -1113,8 +1147,10 @@
           <p class="sub-note" style="margin-bottom:12px;">기록과 영수증 사진은 이 기기에만 저장돼요. 기기를 바꾸거나 잃어버리면 백업 파일로만 복구할 수 있어요. ${BACKUP_REMIND_DAYS}일 넘게 백업을 안 하면 요약 화면에 알림이 떠요.${state.lastBackupAt ? `<br/><strong style="color:var(--mint);">최근 백업: ${state.lastBackupAt}</strong>` : ''}</p>
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
             <button class="btn-primary" id="exportBtn">백업 파일 저장</button>
-            <label class="btn-outline" style="display:flex; align-items:center; justify-content:center; cursor:pointer;">백업 불러오기<input type="file" accept=".json,application/json" id="importInput" class="hidden" /></label>
+            <label class="btn-outline" style="display:flex; align-items:center; justify-content:center; cursor:pointer;">백업 불러오기<input type="file" accept=".json,application/json,.txt,text/plain" id="importInput" class="hidden" /></label>
           </div>
+          ${CAN_SHARE ? `<button class="btn-secondary" id="shareBackupBtn" style="width:100%; margin-top:8px;">📤 카톡·드라이브로 보내기</button>` : ''}
+          <p class="sub-note" style="margin-top:8px;">${IS_IOS ? "'백업 파일 저장'을 누르면 공유창이 떠요. '파일에 저장'을 고르면 돼요." : "'백업 파일 저장'은 내 파일 → 다운로드 폴더에 저장돼요. 다른 기기로 옮기려면 '카톡·드라이브로 보내기'를 쓰세요."}</p>
         </div>
       `;
 
@@ -1160,7 +1196,9 @@
       root.querySelectorAll('.c-del').forEach(el => el.onclick = async e => { state.expenseCategories.splice(Number(e.target.dataset.i), 1); await persist(); render(); });
       document.getElementById('addCatBtn').onclick = async () => { state.expenseCategories.push({ id: uid(), name: '새 항목', type: 'variable', defaultAmt: '' }); await persist(); render(); };
 
-      document.getElementById('exportBtn').onclick = exportBackup;
+      document.getElementById('exportBtn').onclick = () => exportBackup('auto');
+      const shareBtn = document.getElementById('shareBackupBtn');
+      if (shareBtn) shareBtn.onclick = () => exportBackup('share');
       document.getElementById('sLayout').onchange = e => {
         try { localStorage.setItem(LAYOUT_KEY, e.target.value); } catch {}
         applyLayout(); render(); showToast('화면 배치가 바뀌었습니다');
